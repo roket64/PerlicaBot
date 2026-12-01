@@ -1,0 +1,180 @@
+﻿using System.Globalization;
+using Endfield;
+using SkiaSharp;
+
+// 인게임 개인 명함을 본뜬 PNG 이미지를 그림
+public static class ProfileCard
+{
+  private const float Width = 500, Height = 384, Scale = 2;
+  // 레이아웃 좌표는 그대로 두고 캔버스를 옮겨서 여백을 맞춤 (왼쪽은 인디케이터가 가장자리 8px, 나머지는 20px)
+  private const float ShiftX = -40, ShiftY = -30;
+
+  private static readonly SKColor Teal = SKColor.Parse("#2EE6C8");
+  private static readonly SKColor Lime = SKColor.Parse("#C8E63C");
+  private static readonly SKColor Yellow = SKColor.Parse("#F2E230");
+  private static readonly SKColor Gray = SKColor.Parse("#9AA5AE");
+  private static readonly SKColor Panel = SKColor.Parse("#0E1418");
+
+  // 폰트는 빌드 출력의 Fonts 폴더에서 한 번만 로드
+  private static readonly SKTypeface Regular = LoadFont("NotoSansKR-Regular.ttf");
+  private static readonly SKTypeface Bold = LoadFont("NotoSansKR-Bold.ttf");
+  private static readonly SKTypeface Black = LoadFont("NotoSansKR-Black.ttf");
+
+  /// <summary>빌드 출력의 Fonts 폴더에서 폰트 파일을 읽어 SKTypeface로 만듦.</summary>
+  private static SKTypeface LoadFont(string file)
+  {
+    var path = Path.Combine(AppContext.BaseDirectory, "Fonts", file);
+    return SKTypeface.FromFile(path)
+      ?? throw new FileNotFoundException($"폰트 파일을 읽지 못함: {path}", path);
+  }
+
+  // avatar, background는 PNG 등 인코딩된 이미지 바이트. 없으면 기본 배경과 이니셜로 그림
+  public static MemoryStream Render(BusinessCard card, string uid, byte[]? avatar = null, byte[]? background = null)
+  {
+    using var surface = SKSurface.Create(new SKImageInfo((int)(Width * Scale), (int)(Height * Scale)));
+    var canvas = surface.Canvas;
+    canvas.Scale(Scale);
+
+    DrawBackground(canvas, background);
+    canvas.Translate(ShiftX, ShiftY);
+
+    // 아바타: 프로필 사진을 못 받았으면 이니셜로 대신함
+    var avatarRect = new SKRect(70, 50, 210, 190);
+    Bullet(canvas, 58);
+    Fill(canvas, avatarRect, SKColor.Parse("#3A4650"));
+    using (var avatarImage = Decode(avatar))
+    {
+      if (avatarImage is not null)
+        DrawCover(canvas, avatarImage, avatarRect);
+      else if (card.Name.Length > 0)
+        Text(canvas, card.Name[..1], avatarRect.MidX, avatarRect.MidY + 26, Black, 72, SKColors.White.WithAlpha(90), SKTextAlign.Center);
+    }
+    using (var border = new SKPaint { Color = Lime, Style = SKPaintStyle.Stroke, StrokeWidth = 3, IsAntialias = true })
+      canvas.DrawRect(avatarRect, border);
+
+    // 이름 + 네 자리 태그(인게임처럼 이름 바로 뒤에 붙임), 서명
+    Text(canvas, card.Name, 236, 82, Bold, 26, SKColors.White);
+    if (!string.IsNullOrEmpty(card.ShortId))
+    {
+      using var nameFont = new SKFont(Bold, 26);
+      Text(canvas, $"#{card.ShortId}", 236 + nameFont.MeasureText(card.Name), 82, Regular, 16, Gray);
+    }
+    if (!string.IsNullOrWhiteSpace(card.Signature))
+      Text(canvas, card.Signature, 236, 106, Regular, 13, Gray);
+
+    // 각성일 배지 (봇이 도는 PC의 로컬 시간 기준 날짜)
+    var awakened = DateTimeOffset.FromUnixTimeSeconds(card.CreateTime).ToLocalTime();
+    Fill(canvas, new SKRect(236, 128, 322, 150), SKColor.Parse("#111111"));
+    Text(canvas, "▶▶", 244, 144, Black, 12, Yellow);
+    Text(canvas, "각성일", 268, 144, Bold, 13, SKColors.White);
+    Fill(canvas, new SKRect(326, 128, 446, 150), SKColors.White);
+    Text(canvas, awakened.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture), 386, 145, Bold, 15, SKColors.Black, SKTextAlign.Center);
+
+    // UID
+    Text(canvas, uid, 236, 182, Regular, 17, Gray);
+
+    // 권한 등급, 탐색 레벨
+    Bullet(canvas, 228);
+    StatBar(canvas, 214, "권한 등급", card.AdventureLevel);
+    StatBar(canvas, 246, "탐색 레벨", card.WorldLevel);
+
+    // 오퍼레이터, 무기, 파일
+    if (card.Statistic is { } stat)
+    {
+      Bullet(canvas, 310);
+      StatCell(canvas, 0, stat.CharNum, "오퍼레이터");
+      StatCell(canvas, 1, stat.WeaponNum, "무기");
+      StatCell(canvas, 2, stat.DocNum, "파일");
+    }
+
+    // Text(canvas, "Enka.Network · Perlica", Width - 20 - ShiftX, Height - 12 - ShiftY, Regular, 11, Gray, SKTextAlign.Right);
+
+    using var image = surface.Snapshot();
+    using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+    var stream = new MemoryStream();
+    data.SaveTo(stream);
+    stream.Position = 0;
+    return stream;
+  }
+
+  /// <summary>카드 전체 배경을 그림. 명함 배경 이미지가 없으면 그라디언트와 사선 패턴으로 대신함.</summary>
+  private static void DrawBackground(SKCanvas canvas, byte[]? background)
+  {
+    // 명함 배경 이미지가 있으면 꽉 채워 그리고 글자가 읽히게 어둡게 덮음
+    using (var image = Decode(background))
+    {
+      if (image is not null)
+      {
+        DrawCover(canvas, image, new SKRect(0, 0, Width, Height));
+        Fill(canvas, new SKRect(0, 0, Width, Height), SKColors.Black.WithAlpha(150));
+        return;
+      }
+    }
+
+    using (var gradient = new SKPaint
+    {
+      Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(Width, Height),
+        [SKColor.Parse("#1A222B"), SKColor.Parse("#2B3944"), SKColor.Parse("#1E2A33")], SKShaderTileMode.Clamp)
+    })
+      canvas.DrawRect(0, 0, Width, Height, gradient);
+
+    // 사선 패턴
+    using var line = new SKPaint { Color = SKColors.White.WithAlpha(10), StrokeWidth = 1, IsAntialias = true };
+    for (float x = -Height; x < Width; x += 14)
+      canvas.DrawLine(x, Height, x + Height, 0, line);
+  }
+
+  /// <summary>라벨과 값을 한 줄로 보여주는 가로 막대(권한 등급, 탐색 레벨)를 그림.</summary>
+  private static void StatBar(SKCanvas canvas, float y, string label, int value)
+  {
+    Fill(canvas, new SKRect(70, y, 350, y + 26), Panel.WithAlpha(200));
+    Text(canvas, label, 84, y + 19, Bold, 15, SKColors.White);
+    Text(canvas, value.ToString(), 340, y + 21, Bold, 22, SKColors.White, SKTextAlign.Right);
+  }
+
+  /// <summary>보유 현황 칸 하나(오퍼레이터, 무기, 파일)를 index 순서대로 가로 배치해 그림.</summary>
+  private static void StatCell(SKCanvas canvas, int index, int value, string label)
+  {
+    var x = 70 + index * 152;
+    Fill(canvas, new SKRect(x, 296, x + 146, 376), Panel.WithAlpha(170));
+    Text(canvas, value.ToString(), x + 12, 344, Black, 40, Teal);
+    Fill(canvas, new SKRect(x + 12, 360, x + 16, 364), Teal);
+    Text(canvas, label, x + 20, 367, Bold, 14, Teal);
+  }
+
+  /// <summary>인코딩된 이미지 바이트를 SKImage로 디코딩함. 바이트가 없거나 디코딩에 실패하면 null.</summary>
+  private static SKImage? Decode(byte[]? bytes) => bytes is null ? null : SKImage.FromEncodedData(bytes);
+
+  // 비율을 유지하면서 dest를 꽉 채우고 넘치는 부분은 잘라냄
+  private static void DrawCover(SKCanvas canvas, SKImage image, SKRect dest)
+  {
+    var scale = Math.Max(dest.Width / image.Width, dest.Height / image.Height);
+    var width = image.Width * scale;
+    var height = image.Height * scale;
+    var target = new SKRect(dest.MidX - width / 2, dest.MidY - height / 2, dest.MidX + width / 2, dest.MidY + height / 2);
+
+    canvas.Save();
+    canvas.ClipRect(dest);
+    canvas.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+    canvas.Restore();
+  }
+
+  // 정보 블록 왼쪽의 청록색 인디케이터. 블록 시작(x=70)과 12px 간격
+  private static void Bullet(SKCanvas canvas, float y) => Fill(canvas, new SKRect(48, y - 4, 58, y + 2), Teal);
+
+  /// <summary>사각형 영역을 단색으로 채움.</summary>
+  private static void Fill(SKCanvas canvas, SKRect rect, SKColor color)
+  {
+    using var paint = new SKPaint { Color = color, IsAntialias = true };
+    canvas.DrawRect(rect, paint);
+  }
+
+  /// <summary>지정한 폰트, 크기, 색, 정렬로 텍스트 한 줄을 그림. y는 글자 기준선.</summary>
+  private static void Text(SKCanvas canvas, string text, float x, float y, SKTypeface typeface, float size,
+    SKColor color, SKTextAlign align = SKTextAlign.Left)
+  {
+    using var font = new SKFont(typeface, size) { Edging = SKFontEdging.SubpixelAntialias };
+    using var paint = new SKPaint { Color = color, IsAntialias = true };
+    canvas.DrawText(text, x, y, align, font, paint);
+  }
+}
