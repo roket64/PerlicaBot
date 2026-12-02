@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Serilog;
 
 namespace Endfield;
 
@@ -29,7 +30,12 @@ public sealed class EndfieldClient(HttpClient http)
     {
       // ct는 이 호출자의 "기다리기"만 끊음. 공유 중인 조회 자체는 다른 사람도 기다리고 있으니 취소하지 않음
       if (cache.TryGetValue(uid, out var entry) && entry.ExpiresAt > DateTimeOffset.UtcNow)
+      {
+        Log.Verbose("프로필 캐시 사용 UID={Uid} ExpiresAt={ExpiresAt}", uid, entry.ExpiresAt);
         return entry.Task.WaitAsync(ct);
+      }
+
+      Log.Verbose("프로필 캐시 없음, Enka 호출 UID={Uid}", uid);
 
       // 진행 중에는 만료되지 않게 MaxValue로 둠. 끝나면 FetchAndCacheAsync가 실제 만료 시각으로 바꿈
       var task = FetchAndCacheAsync(uid);
@@ -51,6 +57,7 @@ public sealed class EndfieldClient(HttpClient http)
       var ttl = TimeSpan.FromSeconds(profile.Ttl);
       lock (cacheLock)
         cache[uid] = (Task.FromResult(profile), DateTimeOffset.UtcNow + (ttl > MinTtl ? ttl : MinTtl));
+      Log.Verbose("프로필 캐시 저장 UID={Uid} Ttl={Ttl}s", uid, (ttl > MinTtl ? ttl : MinTtl).TotalSeconds);
       return profile;
     }
     catch
@@ -58,6 +65,7 @@ public sealed class EndfieldClient(HttpClient http)
       // 404, 429, 연결 실패는 캐시하지 않음. 기다리던 사람들은 같은 예외를 받고, 다음 요청은 다시 Enka를 부름
       lock (cacheLock)
         cache.Remove(uid);
+      Log.Verbose("조회 실패로 프로필 캐시 제거 UID={Uid}", uid);
       throw;
     }
   }
@@ -66,6 +74,7 @@ public sealed class EndfieldClient(HttpClient http)
   private async Task<EnkaProfile> FetchAsync(string uid)
   {
     using var res = await http.GetAsync($"ef/uid/{uid}");
+    Log.Verbose("Enka 응답 UID={Uid} Status={Status}", uid, (int)res.StatusCode);
     if (!res.IsSuccessStatusCode)
       throw new EnkaException(res.StatusCode);
 

@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Serilog" Version="4.4.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Data\asset.json" LogicalName="Endfield.asset.json" />
   </ItemGroup>
 

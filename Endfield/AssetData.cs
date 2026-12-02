@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Serilog;
 
 namespace Endfield;
 
@@ -35,7 +36,11 @@ public sealed class AssetData(HttpClient http)
   private async Task<byte[]?> GetIconAsync(Dictionary<string, string> table, string key, CancellationToken ct)
   {
     if (!table.TryGetValue(key, out var url))
+    {
+      // 새 패치로 생긴 ID일 가능성이 큼. asset.json을 다시 만들어야 한다는 신호
+      Log.Information("asset.json에 없는 이미지 ID {Key}", key);
       return null;
+    }
 
     try
     {
@@ -45,6 +50,7 @@ public sealed class AssetData(HttpClient http)
     when (e is HttpRequestException or IOException)
     {
       // 다운로드 실패나 디스크 캐시 읽기/쓰기 실패면 이미지 없이 그리게 함
+      Log.Error(e, "이미지를 가져오지 못함 Key={Key} Url={Url}", key, url);
       return null;
     }
   }
@@ -54,7 +60,10 @@ public sealed class AssetData(HttpClient http)
   {
     lock (images)
       if (images.TryGetValue(url, out var cached))
+      {
+        Log.Verbose("이미지 메모리 캐시 사용 {Url}", url);
         return cached;
+      }
 
     // 파일 이름은 URL의 SHA-256 앞 8자리. 같은 URL이면 봇을 껐다 켜도 같은 파일을 씀
     var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)))[..8] + Path.GetExtension(new Uri(url).AbsolutePath);
@@ -62,10 +71,14 @@ public sealed class AssetData(HttpClient http)
 
     byte[] bytes;
     if (File.Exists(file))
+    {
       bytes = await File.ReadAllBytesAsync(file, ct);
+      Log.Verbose("이미지 디스크 캐시 사용 {Url} -> {File}", url, file);
+    }
     else
     {
       bytes = await http.GetByteArrayAsync(url, ct);
+      Log.Verbose("이미지 다운로드 {Url} {Bytes}바이트", url, bytes.Length);
       // 같은 이미지를 동시에 받아도 반쯤 쓴 파일이 보이지 않게 임시 파일에 쓰고 옮김
       Directory.CreateDirectory(CacheDir);
       var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
