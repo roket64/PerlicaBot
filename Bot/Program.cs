@@ -60,7 +60,7 @@ class Program
         var avatar = await gameData.GetAvatarAsync(card.UserAvatarId);
         var background = await gameData.GetNamecardAsync(card.BusinessCardTopicId);
         using var image = ProfileCard.Render(card, profile.Uid, avatar, background);
-        using var attachment = new FileAttachment(image, "card.png");
+        using var attachment = new FileAttachment(image, "card.webp");
         await command.FollowupWithFileAsync(attachment, ephemeral: true);
       }
       catch (Exception e)
