@@ -56,7 +56,8 @@ public sealed record CharListEntry(string TemplateId, int Level, int PotentialLe
 /// <param name="PotentialLevel">잠재 단계 (0~5).</param>
 /// <param name="Weapon">장착 무기. 없으면 null.</param>
 /// <param name="SkillInfo">스킬 레벨 정보.</param>
-public sealed record CharData(int TemplateId, int Level, int PotentialLevel, Weapon? Weapon, SkillInfo? SkillInfo);
+/// <param name="VariantId">같은 오퍼레이터의 외형 구분 문자열 ID. 관리자(TemplateId 38)만 "chr_0002_endminm"(남)/"chr_0003_endminf"(여)로 오고, 나머지는 null.</param>
+public sealed record CharData(int TemplateId, int Level, int PotentialLevel, Weapon? Weapon, SkillInfo? SkillInfo, string? VariantId);
 
 /// <summary>장착 무기.</summary>
 /// <param name="TemplateId">무기 숫자 ID. 이름/이미지는 게임 테이블로 매핑해야 함.</param>

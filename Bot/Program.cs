@@ -14,7 +14,7 @@ class Program
 
   private static readonly HttpClient Http = CreateHttp();
   private static readonly EndfieldClient EndfieldApi = new(Http);
-  private static readonly EnkaGameData GameData = new(Http);
+  private static readonly AssetData GameData = new(Http);
 
   // 사용자별 쿨다운: 마지막으로 /uid를 통과한 시각
   private static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(10);
@@ -127,7 +127,10 @@ class Program
 
             var avatar = await GameData.GetAvatarAsync(card.UserAvatarId);
             var background = await GameData.GetNamecardAsync(card.BusinessCardTopicId);
-            using var image = ProfileCard.Render(card, profile.Uid, avatar, background);
+            var showcase = new List<(byte[]? Portrait, int Level)>();
+            foreach (var c in profile.PlayerInfo?.CharData ?? [])
+              showcase.Add((await GameData.GetCharPortraitAsync(c.TemplateId, c.VariantId), c.Level));
+            using var image = ProfileCard.Render(card, profile.Uid, avatar, background, showcase);
             using var attachment = new FileAttachment(image, "card.webp");
             await command.FollowupWithFileAsync(attachment, ephemeral: true);
           }

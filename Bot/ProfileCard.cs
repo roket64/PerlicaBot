@@ -6,6 +6,8 @@ using SkiaSharp;
 public static class ProfileCard
 {
   private const float Width = 500, Height = 384, Scale = 2;
+  // 쇼케이스 오퍼레이터 줄이 있으면 캔버스를 이만큼 아래로 늘림 (칸 높이 166 + 아래 여백)
+  private const float ShowcaseHeight = 168;
   // 레이아웃 좌표는 그대로 두고 캔버스를 옮겨서 여백을 맞춤 (왼쪽은 인디케이터가 가장자리 8px, 나머지는 20px)
   private const float ShiftX = -40, ShiftY = -30;
 
@@ -44,6 +46,10 @@ public static class ProfileCard
   private static readonly TextStyle CellLabelStyle = new(Bold, 14, Teal);
   private static readonly TextStyle FooterStyle = new(Regular, 11, Gray, SKTextAlign.Right);
 
+  // 쇼케이스 오퍼레이터 칸의 레벨
+  private static readonly TextStyle SlotLvStyle = new(Bold, 11, Gray);
+  private static readonly TextStyle SlotLevelStyle = new(Black, 18, SKColors.White, SKTextAlign.Right);
+
   /// <summary>빌드 출력의 Fonts 폴더에서 폰트 파일을 읽어 SKTypeface로 만듦.</summary>
   private static SKTypeface LoadFont(string file)
   {
@@ -52,14 +58,17 @@ public static class ProfileCard
       ?? throw new FileNotFoundException($"폰트 파일을 읽지 못함: {path}", path);
   }
 
-  // avatar, background는 PNG 등 인코딩된 이미지 바이트. 없으면 기본 배경과 이니셜로 그림
-  public static MemoryStream Render(BusinessCard card, string uid, byte[]? avatar = null, byte[]? background = null)
+  // avatar, background, 초상화는 PNG/WebP 등 인코딩된 이미지 바이트. 없으면 기본 배경과 이니셜로 그림
+  // showcase는 전시 오퍼레이터(최대 4명). 비어 있으면 그 줄 없이 원래 크기로 그림
+  public static MemoryStream Render(BusinessCard card, string uid, byte[]? avatar = null, byte[]? background = null,
+    IReadOnlyList<(byte[]? Portrait, int Level)>? showcase = null)
   {
-    using var surface = SKSurface.Create(new SKImageInfo((int)(Width * Scale), (int)(Height * Scale)));
+    var height = showcase is { Count: > 0 } ? Height + ShowcaseHeight : Height;
+    using var surface = SKSurface.Create(new SKImageInfo((int)(Width * Scale), (int)(height * Scale)));
     var canvas = surface.Canvas;
     canvas.Scale(Scale);
 
-    DrawBackground(canvas, background);
+    DrawBackground(canvas, background, height);
     canvas.Translate(ShiftX, ShiftY);
 
     // 아바타: 프로필 사진을 못 받았으면 이니셜로 대신함
@@ -111,6 +120,14 @@ public static class ProfileCard
       StatCell(canvas, 2, stat.DocNum, "파일");
     }
 
+    // 쇼케이스 오퍼레이터: 스탯 칸 아래에 같은 폭으로 4칸
+    if (showcase is { Count: > 0 })
+    {
+      Bullet(canvas, new(48, 410));
+      for (var i = 0; i < Math.Min(showcase.Count, 4); i++)
+        ShowcaseSlot(canvas, i, showcase[i].Portrait, showcase[i].Level);
+    }
+
     // Text(canvas, "Enka.Network · Perlica", new(Width - 20 - ShiftX, Height - 12 - ShiftY), FooterStyle);
 
     using var image = surface.Snapshot();
@@ -122,30 +139,30 @@ public static class ProfileCard
   }
 
   /// <summary>카드 전체 배경을 그림. 명함 배경 이미지가 없으면 그라디언트와 사선 패턴으로 대신함.</summary>
-  private static void DrawBackground(SKCanvas canvas, byte[]? background)
+  private static void DrawBackground(SKCanvas canvas, byte[]? background, float height)
   {
     // 명함 배경 이미지가 있으면 꽉 채워 그리고 글자가 읽히게 어둡게 덮음
     using (var image = Decode(background))
     {
       if (image is not null)
       {
-        DrawCover(canvas, image, new SKRect(0, 0, Width, Height));
-        Fill(canvas, new SKRect(0, 0, Width, Height), SKColors.Black.WithAlpha(150));
+        DrawCover(canvas, image, new SKRect(0, 0, Width, height));
+        Fill(canvas, new SKRect(0, 0, Width, height), SKColors.Black.WithAlpha(150));
         return;
       }
     }
 
     using (var gradient = new SKPaint
     {
-      Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(Width, Height),
+      Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(Width, height),
         [SKColor.Parse("#1A222B"), SKColor.Parse("#2B3944"), SKColor.Parse("#1E2A33")], SKShaderTileMode.Clamp)
     })
-      canvas.DrawRect(0, 0, Width, Height, gradient);
+      canvas.DrawRect(0, 0, Width, height, gradient);
 
     // 사선 패턴
     using var line = new SKPaint { Color = SKColors.White.WithAlpha(10), StrokeWidth = 1, IsAntialias = true };
-    for (float x = -Height; x < Width; x += 14)
-      canvas.DrawLine(x, Height, x + Height, 0, line);
+    for (float x = -height; x < Width; x += 14)
+      canvas.DrawLine(x, height, x + height, 0, line);
   }
 
   /// <summary>라벨과 값을 한 줄로 보여주는 가로 막대(권한 등급, 탐색 레벨)를 그림. origin은 막대의 왼쪽 위.</summary>
@@ -164,6 +181,24 @@ public static class ProfileCard
     Text(canvas, value.ToString(), origin + new SKPoint(12, 48), CellValueStyle);
     Fill(canvas, SKRect.Create(origin + new SKPoint(12, 64), new SKSize(4, 4)), Teal);
     Text(canvas, label, origin + new SKPoint(20, 71), CellLabelStyle);
+  }
+
+  /// <summary>쇼케이스 오퍼레이터 칸 하나를 index 순서대로 가로 배치해 그림. 초상화 아래 띠에 레벨을 표시함.</summary>
+  private static void ShowcaseSlot(SKCanvas canvas, int index, byte[]? portrait, int level)
+  {
+    const float slotWidth = (450 - 3 * 8) / 4f, slotHeight = 166, barHeight = 24;
+    var slot = SKRect.Create(70 + index * (slotWidth + 8), 396, slotWidth, slotHeight);
+    var art = new SKRect(slot.Left, slot.Top, slot.Right, slot.Bottom - barHeight);
+
+    // Skland 카드 이미지(456x564)는 칸과 비율이 거의 같아서 좌우만 살짝 잘림
+    Fill(canvas, art, SKColor.Parse("#3A4650"));
+    using (var image = Decode(portrait))
+      if (image is not null)
+        DrawCover(canvas, image, art);
+
+    Fill(canvas, new SKRect(slot.Left, art.Bottom, slot.Right, slot.Bottom), Panel);
+    Text(canvas, "Lv", new(slot.Left + 8, slot.Bottom - 7), SlotLvStyle);
+    Text(canvas, level.ToString(), new(slot.Right - 8, slot.Bottom - 6), SlotLevelStyle);
   }
 
   /// <summary>인코딩된 이미지 바이트를 SKImage로 디코딩함. 바이트가 없거나 디코딩에 실패하면 null.</summary>

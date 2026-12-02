@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Data\enka-assets.json" LogicalName="Endfield.enka-assets.json" />
+    <EmbeddedResource Include="Data\asset.json" LogicalName="Endfield.asset.json" />
   </ItemGroup>
 
 </Project>
