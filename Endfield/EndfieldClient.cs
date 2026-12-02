@@ -11,7 +11,7 @@ public sealed class EndfieldClient(HttpClient http)
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   // 캐시 타임
-  private static readonly TimeSpan minTtl = TimeSpan.FromSeconds(60);
+  private static readonly TimeSpan MinTtl = TimeSpan.FromSeconds(60);
 
   // UID -> (Task, 만료시간)
   private readonly Dictionary<string, (Task<EnkaProfile> Task, DateTimeOffset ExpiresAt)> cache = [];
@@ -50,7 +50,7 @@ public sealed class EndfieldClient(HttpClient http)
       var profile = await FetchAsync(uid);
       var ttl = TimeSpan.FromSeconds(profile.Ttl);
       lock (cacheLock)
-        cache[uid] = (Task.FromResult(profile), DateTimeOffset.UtcNow + (ttl > minTtl ? ttl : minTtl));
+        cache[uid] = (Task.FromResult(profile), DateTimeOffset.UtcNow + (ttl > MinTtl ? ttl : MinTtl));
       return profile;
     }
     catch
